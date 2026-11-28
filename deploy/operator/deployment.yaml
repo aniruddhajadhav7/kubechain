@@ -1,0 +1,86 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubechain-operator
+  namespace: kubechain-system
+  labels:
+    app.kubernetes.io/name: kubechain-operator
+    app.kubernetes.io/component: control-plane
+    app.kubernetes.io/part-of: kubechain
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kubechain-operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kubechain-operator
+        app.kubernetes.io/component: control-plane
+        app.kubernetes.io/part-of: kubechain
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: kubechain-operator
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: kubechain-operator:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--liveness=http://0.0.0.0:8080/healthz"
+          env:
+            - name: OPERATOR_LOG_LEVEL
+              value: "INFO"
+            - name: METRICS_PORT
+              value: "9090"
+          ports:
+            - name: health
+              containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: tmp-dir
+          emptyDir: {}

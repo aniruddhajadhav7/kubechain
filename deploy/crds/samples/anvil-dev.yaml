@@ -1,0 +1,31 @@
+apiVersion: infra.kubechain.io/v1alpha1
+kind: BlockchainNode
+metadata:
+  name: anvil-dev
+  namespace: kubechain-nodes
+  labels:
+    app.kubernetes.io/part-of: kubechain
+spec:
+  chain: local-anvil
+  network: anvil-dev
+  client: anvil
+  replicas: 1
+  image:
+    repository: ghcr.io/foundry-rs/foundry
+    tag: latest
+    pullPolicy: IfNotPresent
+  rpcPort: 8545
+  storage:
+    enabled: true
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  healthCheck:
+    intervalSeconds: 10
+    timeoutSeconds: 3
+    maxBlockLag: 10

@@ -1,0 +1,77 @@
+# Least-privilege RBAC for the KubeChain Kubernetes Operator
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubechain-operator
+  namespace: kubechain-system
+  labels:
+    app.kubernetes.io/name: kubechain-operator
+    app.kubernetes.io/part-of: kubechain
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubechain-operator-role
+  labels:
+    app.kubernetes.io/name: kubechain-operator
+    app.kubernetes.io/part-of: kubechain
+rules:
+  # Observe and update status on BlockchainNode Custom Resources
+  - apiGroups: ["infra.kubechain.io"]
+    resources: ["blockchainnodes"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+  - apiGroups: ["infra.kubechain.io"]
+    resources: ["blockchainnodes/status"]
+    verbs: ["get", "patch", "update"]
+
+  # Reconcile StatefulSets
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+
+  # Reconcile Services and ConfigMaps
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+
+  # Observe Pods, PVCs, and Namespaces
+  - apiGroups: [""]
+    resources: ["pods", "persistentvolumeclaims", "namespaces"]
+    verbs: ["get", "list", "watch"]
+
+  # Reconcile PodDisruptionBudgets
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+
+  # Reconcile NetworkPolicies
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+
+  # Emit Kubernetes Events for operator actions
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+
+  # Kopf framework CRD discovery (read-only)
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubechain-operator-binding
+  labels:
+    app.kubernetes.io/name: kubechain-operator
+    app.kubernetes.io/part-of: kubechain
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubechain-operator-role
+subjects:
+  - kind: ServiceAccount
+    name: kubechain-operator
+    namespace: kubechain-system

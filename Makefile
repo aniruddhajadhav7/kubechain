@@ -37,7 +37,7 @@ format-check: ## Check code formatting compliance without modifying files
 	@$(BIN)/ruff format --check .
 
 typecheck: ## Run Mypy static type analysis across all packages
-	@$(BIN)/mypy core api operator gateway node_manager tests/unit/test_foundation.py
+	@$(BIN)/mypy core api operator/kubechain_operator gateway node_manager tests/unit
 
 test: ## Run complete automated test suite
 	@$(BIN)/pytest --rootdir=.

@@ -1,1 +1,0 @@
-"""KubeChain Operator module."""

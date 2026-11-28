@@ -33,6 +33,7 @@ WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PYTHONPATH="/app:/app/operator" \
     PATH="/opt/venv/bin:$PATH"
 
 # Create non-root system user and group (UID 10001)
@@ -49,4 +50,4 @@ RUN chown -R kubechain:kubechain /app
 USER 10001
 
 # Entrypoint for Kopf operator
-ENTRYPOINT ["kopf", "run", "--all-namespaces", "-m", "operator"]
+ENTRYPOINT ["kopf", "run", "--all-namespaces", "-m", "kubechain_operator.controller"]
