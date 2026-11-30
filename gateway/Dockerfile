@@ -53,4 +53,4 @@ RUN chown -R kubechain:kubechain /app
 USER 10001
 
 # Entrypoint for FastAPI ASGI server via Uvicorn
-ENTRYPOINT ["uvicorn", "gateway.src.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["uvicorn", "gateway.app:app", "--host", "0.0.0.0", "--port", "8000"]
