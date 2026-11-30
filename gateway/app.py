@@ -117,6 +117,9 @@ def create_app(
         expected_chain_id=cfg.chain.id,
         probe_timeout_seconds=cfg.health.probe_timeout_seconds,
         max_block_lag=cfg.health.max_block_lag,
+        degraded_latency_ms=cfg.node_manager.degraded_latency_ms,
+        stale_state_ttl_seconds=cfg.node_manager.stale_state_ttl_seconds,
+        recovery_threshold=cfg.node_manager.recovery_threshold,
     )
     router = RPCRouter(
         discovery=disc,

@@ -106,9 +106,10 @@ The system is partitioned into four independent architectural layers with strict
 - **Upstream Forwarding & Retry Logic**: Bounded retries for idempotent queries (`eth_getBlockByNumber`, `eth_chainId`); strictly **zero retries** for stateful transactions (`eth_sendRawTransaction`).
 
 ### C. Node Management & Health Probing (`node_manager/`)
-- **Active Probing**: Polls backends every $N$ seconds for `eth_chainId`, `eth_blockNumber`, `eth_syncing`, and request latency.
-- **State Classification**: Classifies each node as `HEALTHY`, `SYNCING`, `LAGGING`, `UNREACHABLE`, or `DEGRADED`.
-- **Dynamic Routing Table**: In-memory thread-safe routing pool consumed by the Gateway. Routes traffic strictly to nodes in `HEALTHY` (or configured read-replica) state.
+- **Event-Driven Discovery**: Watches Kubernetes `EndpointSlice` (`discovery.k8s.io/v1`) resources for KubeChain-managed Services (with `StaticDiscoveryProvider` for local testing), avoiding polling and handling API disconnects.
+- **Client-Aware Active Probing**: Polls backends for `eth_chainId`, `eth_blockNumber`, `eth_syncing` (where supported by client capabilities), and response latency. Distinguishes Anvil from production EVM clients without fabricating peer lag.
+- **State Classification & Stale TTL**: Classifies each node as `HEALTHY`, `SYNCING`, `LAGGING`, `UNREACHABLE`, or `DEGRADED`, enforcing stale-state TTL expiration and controlled recovery thresholds.
+- **Dynamic Backend Registry**: `BackendRegistry` consumed by the Gateway, ensuring only Pod-ready, blockchain-`HEALTHY`, non-stale backends receive ordinary RPC traffic. (See [docs/node-manager.md](../node-manager.md).)
 
 ### D. Observability & Reliability Plane (`observability/`, `chaos/`)
 - **Prometheus Metrics**: High-cardinality-free metrics tracking request latencies, cache hit ratios, rate-limit drops, node block lag, and operator reconciliation durations.

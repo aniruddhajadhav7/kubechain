@@ -100,3 +100,13 @@ class BackendClient:
             )
 
         return parsed
+
+    async def post_rpc(
+        self, url: str, payload: dict[str, Any], timeout_seconds: float
+    ) -> dict[str, Any]:
+        """Implement node_manager.health_monitor.RPCProbeClient interface."""
+        return await self.forward_rpc(
+            backend_url=url,
+            payload=payload,
+            timeout_seconds=timeout_seconds,
+        )

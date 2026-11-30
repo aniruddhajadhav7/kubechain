@@ -8,6 +8,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from core.config import ChainSettings, HealthSettings, ObservabilitySettings, UpstreamSettings
+from node_manager.config import NodeManagerConfig
 
 
 class DiscoveryMode(StrEnum):
@@ -15,6 +16,7 @@ class DiscoveryMode(StrEnum):
 
     STATIC = "static"
     DNS = "dns"
+    KUBERNETES = "kubernetes"
 
 
 class GatewayRuntimeConfig(BaseSettings):
@@ -45,9 +47,11 @@ class GatewayConfig:
         upstream: UpstreamSettings | None = None,
         health: HealthSettings | None = None,
         observability: ObservabilitySettings | None = None,
+        node_manager: NodeManagerConfig | None = None,
     ) -> None:
         self.runtime = runtime or GatewayRuntimeConfig()
         self.chain = chain or ChainSettings()
         self.upstream = upstream or UpstreamSettings()
         self.health = health or HealthSettings()
         self.observability = observability or ObservabilitySettings()
+        self.node_manager = node_manager or NodeManagerConfig()
