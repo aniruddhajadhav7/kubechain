@@ -63,3 +63,26 @@ class UpstreamHTTPError(GatewayError):
 
     http_status = 502
     rpc_code = JSONRPCError.SERVER_ERROR_BACKEND_UNAVAILABLE
+
+
+class AuthenticationError(GatewayError):
+    """Raised when API key authentication fails (missing, invalid, revoked, or expired)."""
+
+    http_status = 401
+    rpc_code = -32003
+
+
+class RateLimitError(GatewayError):
+    """Raised when a client exceeds Compute Unit or method-specific rate limits."""
+
+    http_status = 429
+    rpc_code = -32005
+
+    def __init__(
+        self,
+        message: str = "Rate limit exceeded",
+        retry_after: float = 1.0,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message, details=details)
+        self.retry_after = retry_after

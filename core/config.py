@@ -70,8 +70,12 @@ class AuthSettings(BaseSettings):
 
     auth_enabled: bool = Field(default=True, description="Enforce API key verification.")
     auth_api_keys: str = Field(
-        default="kc_dev_secret_key_1,kc_dev_secret_key_2",
-        description="Comma-separated authorized API keys for local dev.",
+        default="",
+        description="Comma-separated plaintext API keys (hashed on load; never use defaults).",
+    )
+    auth_api_key_hashes: str = Field(
+        default="",
+        description="Comma-separated SHA-256 hex digests (or key_id:sha256_hex) of valid API keys.",
     )
     rate_limit_enabled: bool = Field(
         default=True, description="Enforce Compute Unit rate limiting."
@@ -82,11 +86,20 @@ class AuthSettings(BaseSettings):
     rate_limit_burst_capacity: int = Field(
         default=200, gt=0, description="Maximum burst capacity in Compute Units."
     )
+    rate_limit_fail_open: bool = Field(
+        default=True,
+        description="Allow requests if Redis rate limiter is unavailable (fail-open).",
+    )
 
     @property
     def api_keys_list(self) -> list[str]:
         """Parse comma-separated API keys into a list."""
         return [k.strip() for k in self.auth_api_keys.split(",") if k.strip()]
+
+    @property
+    def api_key_hashes_list(self) -> list[str]:
+        """Parse comma-separated pre-hashed API keys into a list."""
+        return [h.strip() for h in self.auth_api_key_hashes.split(",") if h.strip()]
 
 
 class RedisSettings(BaseSettings):
@@ -112,6 +125,9 @@ class CacheSettings(BaseSettings):
     )
     finalized_ttl_seconds: int = Field(
         default=86400, ge=1, description="TTL for finalized immutable blocks."
+    )
+    finality_depth: int = Field(
+        default=12, ge=0, description="Confirmations required before caching block/receipt data."
     )
 
 

@@ -7,7 +7,13 @@ from typing import Any
 
 import httpx
 
-from core.config import ChainSettings, HealthSettings, UpstreamSettings
+from core.config import (
+    AuthSettings,
+    CacheSettings,
+    ChainSettings,
+    HealthSettings,
+    UpstreamSettings,
+)
 from gateway.app import create_app
 from gateway.backend_client import BackendClient
 from gateway.config import GatewayConfig, GatewayRuntimeConfig
@@ -29,6 +35,8 @@ def _make_config(urls: list[str], max_retries: int = 2) -> GatewayConfig:
             max_retries=max_retries,
         ),
         health=HealthSettings(probe_timeout_seconds=1.0, max_block_lag=5),
+        auth=AuthSettings(auth_enabled=False, rate_limit_enabled=False),
+        cache=CacheSettings(enabled=False),
     )
 
 

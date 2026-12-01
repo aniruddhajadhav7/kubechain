@@ -140,7 +140,24 @@ containers:
 
 ---
 
-## 5. Network Isolation via Kubernetes NetworkPolicies
+## 5. Authentication, Rate Limiting & Cache Security (Implemented in Phase 5)
+
+- **Hashed API Key Store (`gateway/auth.py`)**:
+  - Zero hardcoded demo credentials in configuration defaults (`AUTH_API_KEYS=""`).
+  - Plaintext keys supplied via environment are hashed immediately with SHA-256 (`hash_api_key`) and discarded; verification uses `hmac.compare_digest` in constant time.
+  - Supports key expiration (`expires_at`), immediate revocation (`revoke_key`), and zero-downtime rotation (`rotate_key` with configurable grace period).
+  - Raw API keys are **never** logged or included in Prometheus metric labels.
+- **Redis Token Bucket Rate Limiting (`gateway/rate_limiter.py`)**:
+  - Atomic Lua script (`TOKEN_BUCKET_LUA`) enforces steady-state Compute Units/sec (`RATE_LIMIT_COMPUTE_UNITS_PER_SECOND`), burst capacity (`RATE_LIMIT_BURST_CAPACITY`), per-key quota overrides, and method-specific limits.
+  - Redis outage fallback is explicitly configurable via `RATE_LIMIT_FAIL_OPEN` (`true` for fail-open availability, `false` for strict fail-closed `503`).
+- **Finality-Gated Redis Caching (`gateway/cache.py`)**:
+  - Chain-aware keys (`kubechain:cache:<chain_id>:<method>:<sha256(canonical_params)>`).
+  - Mutable tags (`latest`, `pending`, `safe`, `finalized`) and non-deterministic methods (`eth_call`, `eth_getBalance`, `eth_blockNumber`, `eth_sendRawTransaction`) are **never** cached.
+  - Block and transaction receipt caching requires `block_number <= latest_known_block - CACHE_FINALITY_DEPTH`.
+
+---
+
+## 6. Network Isolation via Kubernetes NetworkPolicies
 
 To prevent lateral movement within the cluster, `NetworkPolicies` isolate blockchain node workloads so they only accept traffic originating from the KubeChain Gateway within the target namespace.
 

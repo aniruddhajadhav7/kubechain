@@ -9,6 +9,7 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
+import redis.asyncio as aioredis
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
@@ -16,13 +17,18 @@ from pydantic import ValidationError
 
 from core.exceptions import JSONRPCError
 from core.logging import get_logger, setup_logging
+from gateway.auth import APIKeyAuthenticator, APIKeyRecord, APIKeyStore
 from gateway.backend_client import BackendClient
+from gateway.cache import RPCCache
 from gateway.config import DiscoveryMode, GatewayConfig
 from gateway.exceptions import (
+    AuthenticationError,
     BatchLimitExceededError,
     GatewayError,
+    RateLimitError,
 )
 from gateway.health import HealthMonitor
+from gateway.rate_limiter import ComputeUnitRateLimiter
 from gateway.router import (
     BackendDiscovery,
     DNSBackendDiscovery,
@@ -57,11 +63,17 @@ class GatewayState:
         backend_client: BackendClient,
         health_monitor: HealthMonitor,
         router: RPCRouter,
+        authenticator: APIKeyAuthenticator,
+        rate_limiter: ComputeUnitRateLimiter,
+        cache: RPCCache,
     ) -> None:
         self.config = config
         self.backend_client = backend_client
         self.health_monitor = health_monitor
         self.router = router
+        self.authenticator = authenticator
+        self.rate_limiter = rate_limiter
+        self.cache = cache
         self._bg_task: asyncio.Task[None] | None = None
 
     async def start_background_tasks(self) -> None:
@@ -96,11 +108,20 @@ def _build_discovery(config: GatewayConfig) -> BackendDiscovery:
     return StaticBackendDiscovery(config.upstream.url_list)
 
 
+def _latest_known_block(health_monitor: HealthMonitor) -> int | None:
+    heights = [
+        rec.block_height for rec in health_monitor.get_all_states() if rec.block_height is not None
+    ]
+    return max(heights) if heights else None
+
+
 def create_app(
     config: GatewayConfig | None = None,
     backend_client: BackendClient | None = None,
     discovery: BackendDiscovery | None = None,
     enable_background_probes: bool = True,
+    redis_client: Any | None = None,
+    api_key_store: APIKeyStore | None = None,
 ) -> FastAPI:
     """Factory creating a configured FastAPI application for the KubeChain Gateway."""
     cfg = config or GatewayConfig()
@@ -130,7 +151,54 @@ def create_app(
         retry_backoff_base_seconds=cfg.runtime.retry_backoff_base_seconds,
         request_timeout_seconds=cfg.upstream.timeout_seconds,
     )
-    gw_state = GatewayState(cfg, client, health_monitor, router)
+
+    owns_redis = False
+    resolved_redis = redis_client
+    if resolved_redis is None and (cfg.auth.rate_limit_enabled or cfg.cache.enabled):
+        resolved_redis = aioredis.Redis(
+            host=cfg.redis.host,
+            port=cfg.redis.port,
+            db=cfg.redis.db,
+            password=cfg.redis.password or None,
+            socket_timeout=cfg.redis.timeout_seconds,
+            socket_connect_timeout=cfg.redis.timeout_seconds,
+        )
+        owns_redis = True
+
+    key_store = api_key_store or APIKeyStore()
+    if api_key_store is None:
+        key_store.load_from_config(
+            raw_keys=cfg.auth.api_keys_list,
+            hashed_entries=cfg.auth.api_key_hashes_list,
+        )
+
+    authenticator = APIKeyAuthenticator(store=key_store, enabled=cfg.auth.auth_enabled)
+    rate_limiter = ComputeUnitRateLimiter(
+        redis_client=resolved_redis,
+        default_cu_per_second=cfg.auth.rate_limit_compute_units_per_second,
+        default_burst_capacity=cfg.auth.rate_limit_burst_capacity,
+        fail_open=cfg.auth.rate_limit_fail_open,
+        enabled=cfg.auth.rate_limit_enabled,
+        chain_id=cfg.chain.id,
+    )
+    rpc_cache = RPCCache(
+        redis_client=resolved_redis,
+        chain_id=cfg.chain.id,
+        default_ttl_seconds=cfg.cache.default_ttl_seconds,
+        finalized_ttl_seconds=cfg.cache.finalized_ttl_seconds,
+        finality_depth=cfg.cache.finality_depth,
+        enabled=cfg.cache.enabled,
+    )
+
+    gw_state = GatewayState(
+        config=cfg,
+        backend_client=client,
+        health_monitor=health_monitor,
+        router=router,
+        authenticator=authenticator,
+        rate_limiter=rate_limiter,
+        cache=rpc_cache,
+    )
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -144,6 +212,8 @@ def create_app(
         finally:
             await gw_state.stop_background_tasks()
             await client.close()
+            if owns_redis and resolved_redis is not None:
+                await resolved_redis.aclose()
 
     fastapi_app = FastAPI(
         title="KubeChain JSON-RPC Gateway",
@@ -176,8 +246,11 @@ def create_app(
         """Prometheus metrics exposition endpoint."""
         return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
-    async def _process_single_item(raw_item: Any) -> tuple[int, dict[str, Any]]:
-        """Validate and route a single JSON-RPC request item."""
+    async def _process_single_item(
+        raw_item: Any,
+        key_record: APIKeyRecord,
+    ) -> tuple[int, dict[str, Any], str]:
+        """Validate, rate-limit, cache-check, and route a single JSON-RPC request item."""
         raw_id = raw_item.get("id") if isinstance(raw_item, dict) else None
         if isinstance(raw_id, bool):
             raw_id = None
@@ -188,23 +261,51 @@ def create_app(
             REQUESTS_TOTAL.labels(
                 method="invalid", status="invalid_request", chain_id=str(cfg.chain.id)
             ).inc()
-            return 400, JSONRPCError.invalid_request(
-                data={"errors": exc.errors()}, rpc_id=raw_id
-            ).to_dict()
+            return (
+                400,
+                JSONRPCError.invalid_request(
+                    data={"errors": exc.errors()}, rpc_id=raw_id
+                ).to_dict(),
+                "BYPASS",
+            )
 
         start = time.monotonic()
         try:
+            await gw_state.rate_limiter.check_and_consume(key_record, rpc_req.method)
+
+            latest_block = _latest_known_block(gw_state.health_monitor)
+            cached_result = await gw_state.cache.get(
+                rpc_req.method, rpc_req.params, latest_block=latest_block
+            )
+            if cached_result is not None:
+                REQUESTS_TOTAL.labels(
+                    method=rpc_req.method, status="cache_hit", chain_id=str(cfg.chain.id)
+                ).inc()
+                return (
+                    200,
+                    {"jsonrpc": "2.0", "id": rpc_req.id, "result": cached_result},
+                    "HIT",
+                )
+
             upstream_resp = await gw_state.router.route_request(rpc_req)
+            if "error" not in upstream_resp:
+                await gw_state.cache.set(
+                    rpc_req.method,
+                    rpc_req.params,
+                    upstream_resp,
+                    latest_block=latest_block,
+                )
+
             status_label = "upstream_error" if "error" in upstream_resp else "success"
             REQUESTS_TOTAL.labels(
                 method=rpc_req.method, status=status_label, chain_id=str(cfg.chain.id)
             ).inc()
-            return 200, upstream_resp
+            return 200, upstream_resp, "MISS"
         except GatewayError as exc:
             REQUESTS_TOTAL.labels(
                 method=rpc_req.method, status="gateway_error", chain_id=str(cfg.chain.id)
             ).inc()
-            return exc.http_status, exc.to_jsonrpc_error(rpc_id=rpc_req.id)
+            return exc.http_status, exc.to_jsonrpc_error(rpc_id=rpc_req.id), "BYPASS"
         finally:
             REQUEST_DURATION_SECONDS.labels(
                 method=rpc_req.method, chain_id=str(cfg.chain.id)
@@ -213,7 +314,16 @@ def create_app(
     @fastapi_app.post("/")
     @fastapi_app.post("/v1/rpc")
     async def handle_rpc(request: Request) -> JSONResponse:
-        """Handle single or batch JSON-RPC 2.0 HTTP POST requests."""
+        """Handle authenticated single or batch JSON-RPC 2.0 HTTP POST requests."""
+        try:
+            key_record = gw_state.authenticator.verify_headers(request.headers)
+        except AuthenticationError as exc:
+            return JSONResponse(
+                status_code=exc.http_status,
+                content=exc.to_jsonrpc_error(rpc_id=None),
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
         try:
             body_bytes = await request.body()
             payload = json.loads(body_bytes)
@@ -243,13 +353,17 @@ def create_app(
                 )
                 return JSONResponse(status_code=400, content=err.to_jsonrpc_error())
 
-            results = await asyncio.gather(*(_process_single_item(item) for item in payload))
-            # For batch requests, return 200 with per-item responses (including per-item errors)
-            # unless every item failed with a gateway infrastructure error (502/503/504).
-            statuses = [st for st, _ in results]
-            responses = [body for _, body in results]
+            results = await asyncio.gather(
+                *(_process_single_item(item, key_record) for item in payload)
+            )
+            statuses = [st for st, _, _ in results]
+            responses = [body for _, body, _ in results]
             if all(st >= 500 for st in statuses):
                 return JSONResponse(status_code=statuses[0], content=responses)
+            if all(st == 429 for st in statuses):
+                return JSONResponse(
+                    status_code=429, content=responses, headers={"Retry-After": "1"}
+                )
             return JSONResponse(status_code=200, content=responses)
 
         if not isinstance(payload, dict):
@@ -258,8 +372,11 @@ def create_app(
                 content=JSONRPCError.invalid_request(rpc_id=None).to_dict(),
             )
 
-        http_status, response_body = await _process_single_item(payload)
-        return JSONResponse(status_code=http_status, content=response_body)
+        http_status, response_body, cache_header = await _process_single_item(payload, key_record)
+        headers: dict[str, str] = {"X-Cache": cache_header}
+        if http_status == RateLimitError.http_status:
+            headers["Retry-After"] = "1"
+        return JSONResponse(status_code=http_status, content=response_body, headers=headers)
 
     return fastapi_app
 

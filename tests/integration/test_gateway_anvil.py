@@ -5,7 +5,13 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from core.config import ChainSettings, HealthSettings, UpstreamSettings
+from core.config import (
+    AuthSettings,
+    CacheSettings,
+    ChainSettings,
+    HealthSettings,
+    UpstreamSettings,
+)
 from gateway.app import create_app
 from gateway.config import GatewayConfig, GatewayRuntimeConfig
 
@@ -35,6 +41,8 @@ async def test_gateway_against_live_anvil() -> None:
         chain=ChainSettings(id=31337),
         upstream=UpstreamSettings(backend_urls=ANVIL_URL, timeout_seconds=5.0),
         health=HealthSettings(probe_timeout_seconds=2.0, max_block_lag=5),
+        auth=AuthSettings(auth_enabled=False, rate_limit_enabled=False),
+        cache=CacheSettings(enabled=False),
     )
     app = create_app(config=cfg, enable_background_probes=False)
 

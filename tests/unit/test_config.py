@@ -34,7 +34,8 @@ def test_default_settings_instantiation() -> None:
     assert settings.health.max_block_lag == 5
 
     assert settings.auth.auth_enabled is True
-    assert len(settings.auth.api_keys_list) >= 1
+    assert settings.auth.api_keys_list == []
+    assert settings.auth.api_key_hashes_list == []
 
     assert settings.redis.host == "localhost"
     assert settings.redis.port == 6379

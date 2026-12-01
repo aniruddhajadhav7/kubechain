@@ -7,7 +7,15 @@ from enum import StrEnum
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from core.config import ChainSettings, HealthSettings, ObservabilitySettings, UpstreamSettings
+from core.config import (
+    AuthSettings,
+    CacheSettings,
+    ChainSettings,
+    HealthSettings,
+    ObservabilitySettings,
+    RedisSettings,
+    UpstreamSettings,
+)
 from node_manager.config import NodeManagerConfig
 
 
@@ -48,6 +56,9 @@ class GatewayConfig:
         health: HealthSettings | None = None,
         observability: ObservabilitySettings | None = None,
         node_manager: NodeManagerConfig | None = None,
+        auth: AuthSettings | None = None,
+        redis: RedisSettings | None = None,
+        cache: CacheSettings | None = None,
     ) -> None:
         self.runtime = runtime or GatewayRuntimeConfig()
         self.chain = chain or ChainSettings()
@@ -55,3 +66,6 @@ class GatewayConfig:
         self.health = health or HealthSettings()
         self.observability = observability or ObservabilitySettings()
         self.node_manager = node_manager or NodeManagerConfig()
+        self.auth = auth or AuthSettings()
+        self.redis = redis or RedisSettings()
+        self.cache = cache or CacheSettings()
