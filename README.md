@@ -180,11 +180,11 @@ sequenceDiagram
     autonumber
     actor Client as Web3 dApp / Wallet
     participant GW as FastAPI Gateway
-    participant Auth as Auth Middleware [Planned]
-    participant RL as Rate Limiter (Lua) [Planned]
+    participant Auth as Auth Middleware
+    participant RL as Rate Limiter (Lua)
     participant Redis as Redis Store
-    participant Cache as Cache Engine [Planned]
-    participant Pool as Health Routing Pool [Planned]
+    participant Cache as Cache Engine
+    participant Pool as Health Routing Pool
     participant Node as EVM Backend Node
 
     Client->>GW: POST /v1/rpc (JSON-RPC 2.0 Request)
@@ -222,48 +222,38 @@ sequenceDiagram
     end
 ```
 
+### End-to-End Platform Lifecycle
+
+1. **Declare infrastructure**: `kubectl apply -f deploy/crds/samples/anvil-dev.yaml` submits a `BlockchainNode` Custom Resource validated by OpenAPI v3.
+2. **Operator reconciles**: Kopf watches the CR and `BlockchainNodeReconciler` provisions a `ConfigMap`, Headless `Service`, ClusterIP `Service`, `PodDisruptionBudget`, `NetworkPolicy`, and `StatefulSet` (with PVCs).
+3. **Health manager verifies**: `NodeHealthMonitor` probes `eth_chainId`, `eth_blockNumber`, and `eth_syncing` (client-aware) to classify nodes as `HEALTHY`, `SYNCING`, `LAGGING`, `DEGRADED`, or `UNREACHABLE`.
+4. **Gateway discovers & routes**: `EndpointSliceDiscovery` registers Pod endpoints; `APIKeyAuthenticator`, `ComputeUnitRateLimiter`, `RPCCache`, and `RoundRobinSelector` process authenticated JSON-RPC traffic.
+5. **Observability & self-healing**: Prometheus (`/metrics`) and OpenTelemetry (`traceparent`) capture every request; if a Pod is deleted or fails, it is excluded immediately until Kubernetes recreates it and health probes pass.
+
 ---
 
 ## Repository Structure
 
 ```
 Kubechain/
-├── .github/
-│   └── workflows/
-│       └── ci.yaml               # GitHub Actions CI workflow (lint, typecheck, tests)
-├── api/                          # Kubernetes CRD schemas and Pydantic representations
-│   └── v1alpha1/                 # Versioned API definitions
-├── chaos/                        # Chaos Mesh experiment definitions and failure configs
-├── deploy/                       # Kubernetes manifests and infrastructure configurations
-│   ├── crds/                     # Custom Resource Definitions
-│   ├── helm/                     # Helm charts for KubeChain components
-│   ├── local/                    # Local development configs (kind cluster configs)
-│   ├── network-policies/         # Pod network isolation policies
-│   └── rbac/                     # Least-privilege ServiceAccounts, Roles, and Bindings
-├── docs/                         # Technical architecture documentation and runbooks
-│   ├── architecture/             # System design, component specs, data flows, security
-│   ├── decisions/                # Architecture Decision Records (ADRs)
-│   ├── experiments/              # Reliability and chaos experiment logs
-│   └── ROADMAP.md                # Phased development milestones and progress tracking
-├── gateway/                      # Asynchronous FastAPI JSON-RPC 2.0 gateway
-├── infra/                        # Infrastructure as Code
-│   └── terraform/                # Terraform modules (AWS EKS, VPC, IAM)
-├── node_manager/                 # Blockchain node health evaluators and probing engines
-├── observability/                # Observability configuration artifacts
-│   ├── grafana/                  # Grafana dashboard JSON models
-│   ├── otel/                     # OpenTelemetry collector configurations
-│   └── prometheus/               # Prometheus recording and alerting rules
-├── operator/                     # Kopf Kubernetes operator controller and reconcilers
-├── tests/                        # Comprehensive automated test suites
-│   ├── e2e/                      # End-to-end tests running on kind
-│   ├── fixtures/                 # Deterministic blockchain payloads and mock responses
-│   ├── integration/              # Component integration tests
-│   ├── load/                     # k6 performance and throughput scenarios
-│   └── unit/                     # Fast unit tests for logic and schema validation
-├── .env.example                  # Environment configuration template
-├── .gitignore                    # Git ignore file for Python, K8s, and local environments
-├── pyproject.toml                # Root packaging, Ruff, Mypy, and Pytest configuration
-└── README.md                     # Platform technical overview and documentation
+├── .github/workflows/ci.yaml     # Lint, typecheck, tests, Helm lint, and Trivy scan
+├── api/v1alpha1/                 # Pydantic models mirroring the BlockchainNode CRD
+├── chaos/                        # Chaos Mesh experiments (pod-kill, delay, loss, Redis)
+├── core/                         # Shared Pydantic settings, JSON logging, and exceptions
+├── deploy/
+│   ├── crds/                     # BlockchainNode CRD and sample manifests
+│   ├── helm/kubechain/           # Helm v2 chart (Operator, Gateway, Redis, RBAC)
+│   ├── local/                    # kind cluster and local Anvil manifests
+│   ├── operator/                 # Operator Deployment manifest
+│   └── rbac/                     # Least-privilege Operator RBAC
+├── docs/                         # Architecture, ADRs, guides, audit, and experiment logs
+├── gateway/                      # FastAPI JSON-RPC 2.0 gateway, auth, rate limit, cache, OTel
+├── infra/terraform/              # Cloud infrastructure directory (planned Phase 9)
+├── node_manager/                 # EndpointSlice discovery, SyncMonitor, NodeHealthMonitor
+├── observability/                # Prometheus rules, Grafana dashboards, OTel & Tempo configs
+├── operator/kubechain_operator/  # Kopf controller, reconciler, and child resource builders
+├── scripts/                      # Local cluster, Helm install, RPC check, k6 & chaos runners
+└── tests/                        # Unit, integration, E2E, and k6 load test suites
 ```
 
 ---
@@ -273,22 +263,19 @@ Kubechain/
 | Domain | Technology | Purpose | Status in Repository |
 | :--- | :--- | :--- | :--- |
 | **Orchestration** | Kubernetes v1.30+ | Container orchestration & workload state | Configured |
-| **Controller Framework** | Kopf 1.37+ | Python Kubernetes Operator runtime | Dependency configured |
-| **Kubernetes Client** | `kubernetes-asyncio` 30.0+ | Non-blocking Kubernetes API interaction | Dependency configured |
-| **Cluster Runtime** | `kind` | Local Kubernetes development environment | Planned (Phase 1) |
-| **Packaging** | Helm 3 | Chart-based deployment management | Planned (Phase 8) |
-| **API Runtime** | Python 3.12+ / FastAPI / Uvicorn | High-concurrency async JSON-RPC service | Dependency configured |
-| **HTTP Engine** | HTTPX 0.27+ | Async upstream client with connection pooling | Dependency configured |
-| **Schema Validation** | Pydantic 2.7+ | JSON-RPC 2.0 and CRD schema validation | Dependency configured |
-| **Blockchain Backend** | Foundry / Anvil | Deterministic local EVM development node | Planned (Phase 1) |
-| **Data Store & Cache** | Redis 5.0+ | Sliding-window rate limiting & RPC caching | Dependency configured |
-| **Metrics** | Prometheus Client 0.20+ | System and RPC metrics exposition | Dependency configured |
-| **Distributed Tracing** | OpenTelemetry 1.24+ | W3C context propagation and trace spans | Dependency configured |
-| **Dashboards** | Grafana | Operational monitoring visualization | Planned (Phase 6) |
+| **Controller Framework** | Kopf & `kubernetes-asyncio` | Async Python Kubernetes Operator runtime | **Implemented** |
+| **Cluster Runtime** | `kind` | Local Kubernetes development environment | Configured (`deploy/local/kind/`) |
+| **Packaging** | Helm 3 | Chart-based deployment management | **Implemented** (`deploy/helm/kubechain/`) |
+| **API Runtime** | Python 3.12+ / FastAPI / Uvicorn | High-concurrency async JSON-RPC service | **Implemented** |
+| **HTTP Engine** | HTTPX | Async upstream client with connection pooling | **Implemented** |
+| **Schema Validation** | Pydantic v2 | JSON-RPC 2.0 and CRD schema validation | **Implemented** |
+| **Blockchain Backend** | Foundry / Anvil | Deterministic local EVM development node | Configured (`deploy/local/anvil/`) |
+| **Data Store & Cache** | Redis 7.2 | Token-bucket rate limiting & RPC caching | **Implemented** |
+| **Metrics & Dashboards** | Prometheus & Grafana | Bounded-cardinality metrics, alerts & 5 dashboards | **Implemented** |
+| **Distributed Tracing** | OpenTelemetry & Tempo | W3C context propagation and trace spans | **Implemented** |
+| **Reliability Testing** | `pytest`, `k6`, Chaos Mesh | Unit, integrated, E2E, load, and fault injection | **Implemented** (live run pending) |
 | **IaC** | Terraform | Production AWS EKS infrastructure blueprints | Planned (Phase 9) |
-| **Linter / Formatter** | Ruff 0.3+ | Fast Python static analysis and formatting | Configured & Passing |
-| **Type Checker** | Mypy 1.9+ | Strict static type verification | Configured & Passing |
-| **Test Runner** | Pytest 8.0+ / `pytest-asyncio` | Unit and integration test execution | Configured & Passing |
+| **Linter / Type / Test** | Ruff, Mypy, Pytest | Static analysis, type checks, and test runner | Configured & Passing |
 
 ---
 
@@ -423,15 +410,10 @@ KubeChain follows a strict multi-tier testing strategy specified in [docs/archit
 ---------------------
 ```
 
-### Current Test Harness (Implemented)
-- **Foundation Test Suite**: Located at [tests/unit/test_foundation.py](tests/unit/test_foundation.py). Verifies Python runtime compatibility (>= 3.12), required directory layout, configuration templates, and architectural documentation.
-- **Static Verification**: Automated `ruff` linting/formatting and `mypy` strict type checking enforced on every commit via GitHub Actions.
-
-### Planned Test Layers
-- **Unit Testing**: Pydantic schema validation, Lua rate-limiting calculations, and deterministic parameter canonicalization.
-- **Integration Testing**: FastAPI test client interacting with ephemeral Redis and mock JSON-RPC backends.
-- **End-to-End Testing**: Deployment of the operator and Gateway inside a local `kind` cluster running live Anvil instances.
-- **Chaos Verification**: Fault injection via Chaos Mesh (killing primary Anvil pods, cutting Redis connectivity, injecting upstream latency) to assert fail-open behavior and zero dropped idempotent requests.
+### Implemented Test Suites (`66 passed, 3 skipped` live-cluster tests)
+- **Unit Suites** (`tests/unit/`): Config, logging, exceptions, CRD/resource builders, operator reconciler & drift, gateway routing & zero-retry transactions, `node_manager` EndpointSlice discovery & health monitoring, SHA-256 auth, Token Bucket rate limiting, finality-gated caching, observability metrics/traces, and Helm/CI validation.
+- **Full-System Integration & E2E Suites**: [tests/integration/test_full_system_integration.py](tests/integration/test_full_system_integration.py) and [tests/e2e/test_e2e_scenarios.py](tests/e2e/test_e2e_scenarios.py) exercise the complete operator-to-gateway-to-Redis pipeline in-process.
+- **Live Cluster, `k6` & Chaos Mesh**: [tests/integration/test_operator_kind.py](tests/integration/test_operator_kind.py), [tests/load/rpc-load.js](tests/load/rpc-load.js), and [chaos/](chaos/) are ready for live execution once Docker Desktop, `kind`, `helm`, and `k6` are running.
 
 ---
 
@@ -439,7 +421,7 @@ KubeChain follows a strict multi-tier testing strategy specified in [docs/archit
 
 Security controls are documented in detail in [docs/architecture/security-model.md](docs/architecture/security-model.md):
 
-- **Least-Privilege RBAC**: The Operator is granted only the exact verbs needed to reconcile `BlockchainNode` resources (`apps/statefulsets`, `core/services`, `policy/poddisruptionbudgets`). The Gateway runs under a ServiceAccount with **zero** Kubernetes API access.
+- **Least-Privilege RBAC**: The Operator is granted only the verbs needed to reconcile `BlockchainNode` child resources. The Gateway runs under a separate ServiceAccount with zero write privileges (strictly read-only `get`, `list`, `watch` on `discovery.k8s.io/endpointslices`).
 - **Secret Hygiene**: API keys are hashed with SHA-256 before storage or comparison; plaintext keys are never logged. Configuration files containing secrets (`.env`) are strictly excluded via `.gitignore`.
 - **RPC Attack Surface Reduction**: The Gateway router explicitly blocks dangerous administrative methods (`admin_*`, `personal_*`, `miner_*`, `anvil_*`) with JSON-RPC `-32601` (Method not found).
 - **Non-Root Pod Security**: Workloads comply with the Kubernetes Restricted Pod Security Standard (`runAsNonRoot: true`, `runAsUser: 10001`, `readOnlyRootFilesystem: true`, dropping all Linux capabilities).
@@ -475,6 +457,9 @@ The complete phased implementation plan, tracking progress from Phase 0 to Phase
 - [Gateway & RPC Methods Guide](docs/gateway.md)
 - [Node Manager & Health Guide](docs/node-manager.md)
 - [Observability & Grafana Guide](docs/observability.md)
+- [Engineering Audit Report](docs/engineering-audit.md)
+- [V1 Release Checklist](docs/v1-release-checklist.md)
+- [Known Limitations](docs/known-limitations.md)
 - [Load, Chaos & Recovery Reports](docs/experiments/recovery-analysis.md)
 
 ---
