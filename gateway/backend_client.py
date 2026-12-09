@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 
 from gateway.exceptions import BackendTimeoutError, BackendUnavailableError, UpstreamHTTPError
+from gateway.telemetry import get_tracer, inject_trace_headers
 
 
 class BackendClient:
@@ -56,23 +57,30 @@ class BackendClient:
         timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
         """Forward a single JSON-RPC 2.0 payload to an upstream node and validate response."""
-        try:
-            response = await self.client.post(
-                backend_url,
-                json=payload,
-                headers={"Content-Type": "application/json"},
-                timeout=timeout_seconds if timeout_seconds is not None else self._timeout,
-            )
-        except httpx.TimeoutException as exc:
-            raise BackendTimeoutError(
-                f"Upstream backend timed out: {backend_url}",
-                details={"backend_url": backend_url},
-            ) from exc
-        except httpx.RequestError as exc:
-            raise BackendUnavailableError(
-                f"Failed to connect to upstream backend: {backend_url}",
-                details={"backend_url": backend_url, "error": str(exc)},
-            ) from exc
+        tracer = get_tracer("kubechain.gateway.backend_client")
+        headers = inject_trace_headers({"Content-Type": "application/json"})
+        with tracer.start_as_current_span("gateway.upstream.forward") as span:
+            span.set_attribute("rpc.method", str(payload.get("method", "unknown")))
+            span.set_attribute("backend.url", backend_url)
+            try:
+                response = await self.client.post(
+                    backend_url,
+                    json=payload,
+                    headers=headers,
+                    timeout=timeout_seconds if timeout_seconds is not None else self._timeout,
+                )
+            except httpx.TimeoutException as exc:
+                span.record_exception(exc)
+                raise BackendTimeoutError(
+                    f"Upstream backend timed out: {backend_url}",
+                    details={"backend_url": backend_url},
+                ) from exc
+            except httpx.RequestError as exc:
+                span.record_exception(exc)
+                raise BackendUnavailableError(
+                    f"Failed to connect to upstream backend: {backend_url}",
+                    details={"backend_url": backend_url, "error": str(exc)},
+                ) from exc
 
         if response.status_code >= 500:
             raise UpstreamHTTPError(

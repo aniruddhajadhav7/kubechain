@@ -1,0 +1,91 @@
+# Prometheus Alerting Rules for KubeChain Platform
+groups:
+  - name: kubechain.slo.alerts
+    rules:
+      - alert: KubeChainBackendUnreachable
+        expr: kubechain_node_health == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: node_manager
+        annotations:
+          summary: "Blockchain RPC backend {{ $labels.backend_id }} is unreachable or unhealthy"
+          description: "Backend {{ $labels.backend_id }} ({{ $labels.client_type }}) has been non-healthy for more than 2 minutes."
+
+      - alert: KubeChainHighRPCErrorRate
+        expr: |
+          (
+            sum(rate(kubechain_rpc_errors_total[5m]))
+            /
+            clamp_min(sum(rate(kubechain_rpc_requests_total[5m])), 0.001)
+          ) > 0.05
+        for: 3m
+        labels:
+          severity: warning
+          component: gateway
+        annotations:
+          summary: "High JSON-RPC error rate (> 5%)"
+          description: "KubeChain Gateway RPC error ratio exceeded 5% over the last 5 minutes."
+
+      - alert: KubeChainExcessiveRPCLatency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(kubechain_rpc_request_duration_seconds_bucket[5m])) by (le, method)
+          ) > 1.0
+        for: 5m
+        labels:
+          severity: warning
+          component: gateway
+        annotations:
+          summary: "Excessive p95 RPC latency on method {{ $labels.method }}"
+          description: "p95 RPC latency for {{ $labels.method }} has exceeded 1.0s for 5 minutes."
+
+      - alert: KubeChainNodeBlockStagnation
+        expr: |
+          changes(kubechain_node_block_height[5m]) == 0
+          and on(backend_id) kubechain_node_health == 1
+        for: 5m
+        labels:
+          severity: warning
+          component: node_manager
+        annotations:
+          summary: "Block height stagnation on backend {{ $labels.backend_id }}"
+          description: "Observed block height on {{ $labels.backend_id }} has not advanced in 5 minutes (ignore if Anvil is configured without --block-time)."
+
+      - alert: KubeChainOperatorReconcileFailures
+        expr: |
+          sum(rate(kubechain_operator_reconciliations_total{result=~"api_error|invalid_spec|ownership_conflict"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: critical
+          component: operator
+        annotations:
+          summary: "KubeChain Operator reconciliation failures detected"
+          description: "The BlockchainNode operator is experiencing failed reconciliations."
+
+      - alert: KubeChainHighDiskUtilization
+        expr: |
+          (
+            kubelet_volume_stats_available_bytes{namespace="kubechain-nodes"}
+            /
+            clamp_min(kubelet_volume_stats_capacity_bytes{namespace="kubechain-nodes"}, 1)
+          ) < 0.15
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "High PVC disk utilization on {{ $labels.persistentvolumeclaim }}"
+          description: "Available persistent volume space for {{ $labels.persistentvolumeclaim }} is below 15%."
+
+      - alert: KubeChainRepeatedPodRestarts
+        expr: |
+          increase(kube_pod_container_status_restarts_total{namespace=~"kubechain-.*"}[15m]) > 3
+        for: 2m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Repeated pod restarts in {{ $labels.namespace }}/{{ $labels.pod }}"
+          description: "Container {{ $labels.container }} in {{ $labels.pod }} restarted more than 3 times in 15 minutes."

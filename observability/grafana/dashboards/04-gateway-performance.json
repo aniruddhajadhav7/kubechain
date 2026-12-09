@@ -1,0 +1,51 @@
+{
+  "uid": "kubechain-gateway-perf",
+  "title": "KubeChain - 04 Gateway Performance & Caching",
+  "tags": ["kubechain", "gateway", "cache", "ratelimit"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Redis Cache Hits vs Misses",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "targets": [
+        {
+          "expr": "sum(rate(kubechain_cache_hits_total[1m]))",
+          "legendFormat": "Cache Hits/s"
+        },
+        {
+          "expr": "sum(rate(kubechain_cache_misses_total[1m]))",
+          "legendFormat": "Cache Misses/s"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Rate-Limited Requests (HTTP 429)",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "targets": [
+        {
+          "expr": "sum(rate(kubechain_rate_limited_requests_total[1m])) by (method, reason)",
+          "legendFormat": "{{method}} ({{reason}})"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Upstream Backend Requests by Outcome",
+      "gridPos": {"x": 0, "y": 8, "w": 24, "h": 8},
+      "targets": [
+        {
+          "expr": "sum(rate(kubechain_backend_requests_total[1m])) by (backend_id, outcome)",
+          "legendFormat": "{{backend_id}} ({{outcome}})"
+        }
+      ]
+    }
+  ]
+}

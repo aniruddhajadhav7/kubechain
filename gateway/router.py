@@ -6,8 +6,6 @@ import asyncio
 import socket
 from typing import Any, Protocol
 
-from prometheus_client import Counter
-
 from core.logging import get_logger
 from gateway.backend_client import BackendClient
 from gateway.exceptions import (
@@ -18,19 +16,15 @@ from gateway.exceptions import (
     UpstreamHTTPError,
 )
 from gateway.health import HealthMonitor
+from gateway.metrics import BACKEND_REQUESTS_TOTAL, GATEWAY_RETRIES_TOTAL
 from gateway.schemas import (
     JSONRPCRequest,
     get_method_policy,
     is_method_blocked,
 )
+from gateway.telemetry import get_tracer
 
 logger = get_logger("kubechain.gateway.router")
-
-GATEWAY_RETRIES_TOTAL = Counter(
-    "kubechain_gateway_retries_total",
-    "Total number of upstream retry attempts executed by the gateway.",
-    labelnames=["method"],
-)
 
 
 class BackendDiscovery(Protocol):
@@ -141,9 +135,15 @@ class RPCRouter:
         last_error: Exception | None = None
         payload = rpc_req.model_dump(mode="json")
 
+        tracer = get_tracer("kubechain.gateway.router")
         for attempt in range(max_attempts):
-            eligible = self._health_monitor.get_healthy_urls()
-            backend_url = await self._selector.select(eligible, exclude=attempted)
+            with tracer.start_as_current_span("gateway.backend.select") as select_span:
+                eligible = self._health_monitor.get_healthy_urls()
+                backend_url = await self._selector.select(eligible, exclude=attempted)
+                select_span.set_attribute("backend.attempt", attempt + 1)
+                select_span.set_attribute("backend.eligible_count", len(eligible))
+                if backend_url is not None:
+                    select_span.set_attribute("backend.url", backend_url)
 
             if backend_url is None:
                 if last_error is not None:
@@ -153,6 +153,8 @@ class RPCRouter:
                 )
 
             attempted.add(backend_url)
+            backend_rec = self._health_monitor.registry.get(backend_url)
+            backend_id = backend_rec.backend_id if backend_rec is not None else "unknown"
 
             try:
                 response = await self._backend_client.forward_rpc(
@@ -160,10 +162,17 @@ class RPCRouter:
                     payload=payload,
                     timeout_seconds=self._request_timeout,
                 )
+                outcome = "rpc_error" if "error" in response else "success"
+                BACKEND_REQUESTS_TOTAL.labels(
+                    backend_id=backend_id, method=rpc_req.method, outcome=outcome
+                ).inc()
                 # Preserve the client's original request ID in the response.
                 response["id"] = rpc_req.id
                 return response
             except (BackendTimeoutError, BackendUnavailableError, UpstreamHTTPError) as exc:
+                BACKEND_REQUESTS_TOTAL.labels(
+                    backend_id=backend_id, method=rpc_req.method, outcome="failure"
+                ).inc()
                 last_error = exc
                 self._health_monitor.mark_failure(backend_url)
                 logger.warning(

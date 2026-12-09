@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import time
 
-from prometheus_client import Gauge
-
 from core.logging import get_logger
 from gateway.backend_client import BackendClient
+from gateway.metrics import (
+    BACKEND_HEALTH,
+    NODE_BLOCK_HEIGHT,
+    NODE_HEALTH,
+    NODE_RPC_LATENCY_SECONDS,
+)
 from node_manager.health_monitor import NodeHealthMonitor
 from node_manager.models import (
     BackendRecord,
@@ -18,18 +22,6 @@ from node_manager.models import (
 )
 
 logger = get_logger("kubechain.gateway.health")
-
-BACKEND_HEALTH_GAUGE = Gauge(
-    "kubechain_backend_health_status",
-    "Health status of RPC backend (1=HEALTHY, 0=UNHEALTHY/DEGRADED).",
-    labelnames=["backend_id", "status"],
-)
-
-BACKEND_BLOCK_HEIGHT_GAUGE = Gauge(
-    "kubechain_backend_block_height",
-    "Latest observed EVM block height for a backend.",
-    labelnames=["backend_id"],
-)
 
 # Re-export BackendRecord as BackendState for backwards compatibility
 BackendState = BackendRecord
@@ -127,10 +119,15 @@ class HealthMonitor:
     @staticmethod
     def _emit_metrics(record: BackendRecord) -> None:
         for st in HealthStatus:
-            BACKEND_HEALTH_GAUGE.labels(backend_id=record.backend_id, status=st.value).set(
+            BACKEND_HEALTH.labels(backend_id=record.backend_id, status=st.value).set(
                 1.0 if record.status == st else 0.0
             )
+        NODE_HEALTH.labels(backend_id=record.backend_id, client_type=record.client_type.value).set(
+            1.0 if record.status == HealthStatus.HEALTHY else 0.0
+        )
         if record.block_height is not None:
-            BACKEND_BLOCK_HEIGHT_GAUGE.labels(backend_id=record.backend_id).set(
-                float(record.block_height)
+            NODE_BLOCK_HEIGHT.labels(backend_id=record.backend_id).set(float(record.block_height))
+        if record.latency_ms is not None:
+            NODE_RPC_LATENCY_SECONDS.labels(backend_id=record.backend_id).observe(
+                record.latency_ms / 1000.0
             )

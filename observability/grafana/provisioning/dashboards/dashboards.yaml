@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: KubeChain Dashboards
+    orgId: 1
+    folder: KubeChain
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 10
+    options:
+      path: /var/lib/grafana/dashboards

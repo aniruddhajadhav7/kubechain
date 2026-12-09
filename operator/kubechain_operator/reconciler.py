@@ -15,6 +15,7 @@ from core.logging import get_logger
 from kubechain_operator.k8s_client import KubernetesResourceAPI
 from kubechain_operator.metrics import (
     MANAGED_NODES_PHASE,
+    MANAGED_RESOURCES,
     RECONCILE_DURATION_SECONDS,
     RECONCILE_TOTAL,
 )
@@ -189,6 +190,11 @@ class BlockchainNodeReconciler:
             )
 
             RECONCILE_TOTAL.labels(resource="BlockchainNode", result="success").inc()
+            MANAGED_RESOURCES.labels(namespace=namespace, kind="ConfigMap").set(1.0)
+            MANAGED_RESOURCES.labels(namespace=namespace, kind="Service").set(2.0)
+            MANAGED_RESOURCES.labels(namespace=namespace, kind="PodDisruptionBudget").set(1.0)
+            MANAGED_RESOURCES.labels(namespace=namespace, kind="NetworkPolicy").set(1.0)
+            MANAGED_RESOURCES.labels(namespace=namespace, kind="StatefulSet").set(1.0)
             for phase in NodePhase:
                 MANAGED_NODES_PHASE.labels(namespace=namespace, name=name, phase=phase.value).set(
                     1.0 if status_payload["phase"] == phase.value else 0.0

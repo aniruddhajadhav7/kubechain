@@ -1,0 +1,55 @@
+{
+  "uid": "kubechain-rpc-perf",
+  "title": "KubeChain - 01 RPC Performance",
+  "tags": ["kubechain", "rpc", "gateway"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "RPC Request Throughput (req/s)",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "targets": [
+        {
+          "expr": "sum(rate(kubechain_rpc_requests_total[1m])) by (method)",
+          "legendFormat": "{{method}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "RPC Error Rate (%)",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "targets": [
+        {
+          "expr": "100 * (sum(rate(kubechain_rpc_errors_total[1m])) / clamp_min(sum(rate(kubechain_rpc_requests_total[1m])), 0.001))",
+          "legendFormat": "Error %"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "RPC Latency Percentiles (p50 / p95 / p99)",
+      "gridPos": {"x": 0, "y": 8, "w": 24, "h": 9},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(kubechain_rpc_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(kubechain_rpc_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p95"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(kubechain_rpc_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p99"
+        }
+      ]
+    }
+  ]
+}

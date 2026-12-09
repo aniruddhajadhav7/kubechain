@@ -1,0 +1,59 @@
+{
+  "uid": "kubechain-node-health",
+  "title": "KubeChain - 02 Blockchain Node Health",
+  "tags": ["kubechain", "nodes", "evm"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Healthy Backends",
+      "gridPos": {"x": 0, "y": 0, "w": 8, "h": 6},
+      "targets": [
+        {
+          "expr": "sum(kubechain_node_health)",
+          "legendFormat": "Healthy Nodes"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Node Block Height",
+      "gridPos": {"x": 8, "y": 0, "w": 16, "h": 8},
+      "targets": [
+        {
+          "expr": "kubechain_node_block_height",
+          "legendFormat": "{{backend_id}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Backend Health State Breakdown",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "targets": [
+        {
+          "expr": "kubechain_backend_health",
+          "legendFormat": "{{backend_id}} ({{status}})"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Node Probe RPC Latency (p95)",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(kubechain_node_rpc_latency_seconds_bucket[5m])) by (le, backend_id))",
+          "legendFormat": "{{backend_id}} p95"
+        }
+      ]
+    }
+  ]
+}

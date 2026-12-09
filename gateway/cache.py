@@ -11,6 +11,8 @@ from prometheus_client import Counter
 from redis.exceptions import RedisError
 
 from core.logging import get_logger
+from gateway.metrics import CACHE_HITS_TOTAL, CACHE_MISSES_TOTAL
+from gateway.telemetry import get_tracer
 
 logger = get_logger("kubechain.gateway.cache")
 
@@ -180,25 +182,34 @@ class RPCCache:
         latest_block: int | None = None,
     ) -> Any | None:
         """Fetch cached JSON-RPC result if eligible; returns None on miss, bypass, or Redis error."""
-        if not self.is_request_cacheable(method, params, latest_block=latest_block):
-            CACHE_OPERATIONS_TOTAL.labels(operation="bypass", method=method).inc()
-            return None
+        tracer = get_tracer("kubechain.gateway.cache")
+        with tracer.start_as_current_span("gateway.cache.lookup") as span:
+            span.set_attribute("rpc.method", method)
+            if not self.is_request_cacheable(method, params, latest_block=latest_block):
+                CACHE_OPERATIONS_TOTAL.labels(operation="bypass", method=method).inc()
+                span.set_attribute("cache.outcome", "bypass")
+                return None
 
-        key = build_cache_key(self._chain_id, method, params)
-        try:
-            raw = await self._redis.get(key)
-        except (RedisError, TimeoutError, ConnectionError, OSError) as exc:
-            CACHE_OPERATIONS_TOTAL.labels(operation="error", method=method).inc()
-            logger.warning("Redis cache GET failed; bypassing", extra={"error": str(exc)})
-            return None
+            key = build_cache_key(self._chain_id, method, params)
+            try:
+                raw = await self._redis.get(key)
+            except (RedisError, TimeoutError, ConnectionError, OSError) as exc:
+                CACHE_OPERATIONS_TOTAL.labels(operation="error", method=method).inc()
+                span.set_attribute("cache.outcome", "error")
+                logger.warning("Redis cache GET failed; bypassing", extra={"error": str(exc)})
+                return None
 
-        if raw is None:
-            CACHE_OPERATIONS_TOTAL.labels(operation="miss", method=method).inc()
-            return None
+            if raw is None:
+                CACHE_OPERATIONS_TOTAL.labels(operation="miss", method=method).inc()
+                CACHE_MISSES_TOTAL.labels(method=method).inc()
+                span.set_attribute("cache.outcome", "miss")
+                return None
 
-        CACHE_OPERATIONS_TOTAL.labels(operation="hit", method=method).inc()
-        raw_str = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
-        return json.loads(raw_str)
+            CACHE_OPERATIONS_TOTAL.labels(operation="hit", method=method).inc()
+            CACHE_HITS_TOTAL.labels(method=method).inc()
+            span.set_attribute("cache.outcome", "hit")
+            raw_str = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+            return json.loads(raw_str)
 
     async def set(
         self,
@@ -211,17 +222,20 @@ class RPCCache:
         if not self.is_response_cacheable(method, params, response, latest_block=latest_block):
             return False
 
-        key = build_cache_key(self._chain_id, method, params)
-        ttl = self._policies[method].ttl_seconds
-        try:
-            serialized = json.dumps(response["result"], separators=(",", ":"))
-            await self._redis.setex(key, ttl, serialized)
-            CACHE_OPERATIONS_TOTAL.labels(operation="store", method=method).inc()
-            return True
-        except (RedisError, TimeoutError, ConnectionError, OSError) as exc:
-            CACHE_OPERATIONS_TOTAL.labels(operation="error", method=method).inc()
-            logger.warning("Redis cache SETEX failed; continuing", extra={"error": str(exc)})
-            return False
+        tracer = get_tracer("kubechain.gateway.cache")
+        with tracer.start_as_current_span("gateway.cache.store") as span:
+            span.set_attribute("rpc.method", method)
+            key = build_cache_key(self._chain_id, method, params)
+            ttl = self._policies[method].ttl_seconds
+            try:
+                serialized = json.dumps(response["result"], separators=(",", ":"))
+                await self._redis.setex(key, ttl, serialized)
+                CACHE_OPERATIONS_TOTAL.labels(operation="store", method=method).inc()
+                return True
+            except (RedisError, TimeoutError, ConnectionError, OSError) as exc:
+                CACHE_OPERATIONS_TOTAL.labels(operation="error", method=method).inc()
+                logger.warning("Redis cache SETEX failed; continuing", extra={"error": str(exc)})
+                return False
 
     async def invalidate_chain(self) -> int:
         """Invalidate all cached entries for this chain ID using non-blocking SCAN."""

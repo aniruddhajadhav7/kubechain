@@ -13,6 +13,8 @@ from redis.exceptions import RedisError
 from core.logging import get_logger
 from gateway.auth import APIKeyRecord
 from gateway.exceptions import BackendUnavailableError, RateLimitError
+from gateway.metrics import RATE_LIMITED_REQUESTS_TOTAL
+from gateway.telemetry import get_tracer
 
 logger = get_logger("kubechain.gateway.rate_limiter")
 
@@ -134,78 +136,95 @@ class ComputeUnitRateLimiter:
         weight = self.get_method_weight(method)
         rps = key_record.rate_limit_rps or self._default_rps
         burst = key_record.burst_capacity or self._default_burst
+        tracer = get_tracer("kubechain.gateway.rate_limiter")
 
-        if not self._enabled:
-            COMPUTE_UNITS_TOTAL.labels(method=method, chain_id=str(self._chain_id)).inc(weight)
-            return RateLimitResult(
-                allowed=True, remaining_cu=float(burst), limit_cu=burst, retry_after_seconds=0.0
-            )
+        with tracer.start_as_current_span("gateway.rate_limit") as span:
+            span.set_attribute("rpc.method", method)
+            span.set_attribute("ratelimit.cu_weight", weight)
 
-        if self._redis is None:
-            return self._handle_redis_failure(method, burst, "Redis client not configured")
-
-        current_ts = now if now is not None else time.time()
-        bucket_key = f"kubechain:ratelimit:cu:{key_record.key_id}"
-
-        try:
-            raw_res = await self._redis.eval(
-                TOKEN_BUCKET_LUA,
-                1,
-                bucket_key,
-                str(rps),
-                str(burst),
-                str(weight),
-                str(current_ts),
-            )
-            allowed = int(raw_res[0]) == 1
-            remaining = float(raw_res[1])
-            retry_after = float(raw_res[2])
-
-            if not allowed:
-                RATE_LIMITED_TOTAL.labels(method=method, reason="cu_quota_exceeded").inc()
-                raise RateLimitError(
-                    message=f"Compute Unit rate limit exceeded for method '{method}'.",
-                    retry_after=max(0.1, math.ceil(retry_after * 10) / 10),
-                    details={"method": method, "compute_units": weight},
+            if not self._enabled:
+                COMPUTE_UNITS_TOTAL.labels(method=method, chain_id=str(self._chain_id)).inc(weight)
+                span.set_attribute("ratelimit.allowed", True)
+                return RateLimitResult(
+                    allowed=True, remaining_cu=float(burst), limit_cu=burst, retry_after_seconds=0.0
                 )
 
-            # Optional method-specific RPS cap (e.g. stricter cap on eth_sendRawTransaction)
-            if method in self._method_limits:
-                method_cap = self._method_limits[method]
-                method_key = f"kubechain:ratelimit:method:{key_record.key_id}:{method}"
-                m_res = await self._redis.eval(
+            if self._redis is None:
+                return self._handle_redis_failure(method, burst, "Redis client not configured")
+
+            current_ts = now if now is not None else time.time()
+            bucket_key = f"kubechain:ratelimit:cu:{key_record.key_id}"
+
+            try:
+                raw_res = await self._redis.eval(
                     TOKEN_BUCKET_LUA,
                     1,
-                    method_key,
-                    str(method_cap),
-                    str(method_cap),
-                    "1",
+                    bucket_key,
+                    str(rps),
+                    str(burst),
+                    str(weight),
                     str(current_ts),
                 )
-                if int(m_res[0]) != 1:
-                    RATE_LIMITED_TOTAL.labels(method=method, reason="method_limit_exceeded").inc()
+                allowed = int(raw_res[0]) == 1
+                remaining = float(raw_res[1])
+                retry_after = float(raw_res[2])
+
+                if not allowed:
+                    RATE_LIMITED_TOTAL.labels(method=method, reason="cu_quota_exceeded").inc()
+                    RATE_LIMITED_REQUESTS_TOTAL.labels(
+                        method=method, reason="cu_quota_exceeded"
+                    ).inc()
+                    span.set_attribute("ratelimit.allowed", False)
                     raise RateLimitError(
-                        message=f"Method-specific rate limit exceeded for '{method}'.",
-                        retry_after=max(0.1, float(m_res[2])),
-                        details={"method": method},
+                        message=f"Compute Unit rate limit exceeded for method '{method}'.",
+                        retry_after=max(0.1, math.ceil(retry_after * 10) / 10),
+                        details={"method": method, "compute_units": weight},
                     )
 
-            # Track per-key CU consumption in Redis using key_id (never the raw key)
-            usage_key = f"kubechain:usage:{key_record.key_id}"
-            await self._redis.hincrby(usage_key, method, weight)
-            COMPUTE_UNITS_TOTAL.labels(method=method, chain_id=str(self._chain_id)).inc(weight)
+                # Optional method-specific RPS cap (e.g. stricter cap on eth_sendRawTransaction)
+                if method in self._method_limits:
+                    method_cap = self._method_limits[method]
+                    method_key = f"kubechain:ratelimit:method:{key_record.key_id}:{method}"
+                    m_res = await self._redis.eval(
+                        TOKEN_BUCKET_LUA,
+                        1,
+                        method_key,
+                        str(method_cap),
+                        str(method_cap),
+                        "1",
+                        str(current_ts),
+                    )
+                    if int(m_res[0]) != 1:
+                        RATE_LIMITED_TOTAL.labels(
+                            method=method, reason="method_limit_exceeded"
+                        ).inc()
+                        RATE_LIMITED_REQUESTS_TOTAL.labels(
+                            method=method, reason="method_limit_exceeded"
+                        ).inc()
+                        span.set_attribute("ratelimit.allowed", False)
+                        raise RateLimitError(
+                            message=f"Method-specific rate limit exceeded for '{method}'.",
+                            retry_after=max(0.1, float(m_res[2])),
+                            details={"method": method},
+                        )
 
-            return RateLimitResult(
-                allowed=True,
-                remaining_cu=remaining,
-                limit_cu=burst,
-                retry_after_seconds=0.0,
-            )
+                # Track per-key CU consumption in Redis using key_id (never the raw key)
+                usage_key = f"kubechain:usage:{key_record.key_id}"
+                await self._redis.hincrby(usage_key, method, weight)
+                COMPUTE_UNITS_TOTAL.labels(method=method, chain_id=str(self._chain_id)).inc(weight)
+                span.set_attribute("ratelimit.allowed", True)
 
-        except RateLimitError:
-            raise
-        except (RedisError, TimeoutError, ConnectionError, OSError) as exc:
-            return self._handle_redis_failure(method, burst, str(exc))
+                return RateLimitResult(
+                    allowed=True,
+                    remaining_cu=remaining,
+                    limit_cu=burst,
+                    retry_after_seconds=0.0,
+                )
+
+            except RateLimitError:
+                raise
+            except (RedisError, TimeoutError, ConnectionError, OSError) as exc:
+                return self._handle_redis_failure(method, burst, str(exc))
 
     def _handle_redis_failure(self, method: str, burst: int, error_msg: str) -> RateLimitResult:
         """Apply documented fail-open or fail-closed fallback policy on Redis outages."""

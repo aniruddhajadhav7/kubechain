@@ -339,4 +339,4 @@ async def test_batch_requests_and_metrics_endpoint() -> None:
         # /metrics endpoint
         metrics_resp = await ac.get("/metrics")
         assert metrics_resp.status_code == 200
-        assert "kubechain_gateway_requests_total" in metrics_resp.text
+        assert "kubechain_rpc_requests_total" in metrics_resp.text

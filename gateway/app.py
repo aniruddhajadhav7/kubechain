@@ -12,7 +12,8 @@ from typing import Any
 import redis.asyncio as aioredis
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from opentelemetry.sdk.trace.export import SpanExporter
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import ValidationError
 
 from core.exceptions import JSONRPCError
@@ -28,6 +29,11 @@ from gateway.exceptions import (
     RateLimitError,
 )
 from gateway.health import HealthMonitor
+from gateway.metrics import (
+    RPC_ERRORS_TOTAL,
+    RPC_REQUEST_DURATION_SECONDS,
+    RPC_REQUESTS_TOTAL,
+)
 from gateway.rate_limiter import ComputeUnitRateLimiter
 from gateway.router import (
     BackendDiscovery,
@@ -37,21 +43,9 @@ from gateway.router import (
     StaticBackendDiscovery,
 )
 from gateway.schemas import JSONRPCRequest
+from gateway.telemetry import get_tracer, instrument_fastapi_app, setup_tracing
 
 logger = get_logger("kubechain.gateway.app")
-
-REQUESTS_TOTAL = Counter(
-    "kubechain_gateway_requests_total",
-    "Total JSON-RPC requests processed by the gateway.",
-    labelnames=["method", "status", "chain_id"],
-)
-
-REQUEST_DURATION_SECONDS = Histogram(
-    "kubechain_gateway_request_duration_seconds",
-    "End-to-end JSON-RPC request latency in seconds.",
-    labelnames=["method", "chain_id"],
-    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
-)
 
 
 class GatewayState:
@@ -122,6 +116,7 @@ def create_app(
     enable_background_probes: bool = True,
     redis_client: Any | None = None,
     api_key_store: APIKeyStore | None = None,
+    trace_exporter: SpanExporter | None = None,
 ) -> FastAPI:
     """Factory creating a configured FastAPI application for the KubeChain Gateway."""
     cfg = config or GatewayConfig()
@@ -221,6 +216,13 @@ def create_app(
         lifespan=lifespan,
     )
     fastapi_app.state.gateway = gw_state
+    tracer_provider = setup_tracing(
+        service_name=cfg.observability.otel_service_name,
+        otlp_endpoint=cfg.observability.otel_exporter_otlp_endpoint,
+        enabled=cfg.observability.otel_traces_enabled,
+        custom_exporter=trace_exporter,
+    )
+    instrument_fastapi_app(fastapi_app, tracer_provider)
 
     @fastapi_app.get("/healthz")
     async def healthz() -> JSONResponse:
@@ -258,8 +260,11 @@ def create_app(
         try:
             rpc_req = JSONRPCRequest.model_validate(raw_item)
         except ValidationError as exc:
-            REQUESTS_TOTAL.labels(
+            RPC_REQUESTS_TOTAL.labels(
                 method="invalid", status="invalid_request", chain_id=str(cfg.chain.id)
+            ).inc()
+            RPC_ERRORS_TOTAL.labels(
+                method="invalid", error_type="invalid_request", chain_id=str(cfg.chain.id)
             ).inc()
             return (
                 400,
@@ -278,7 +283,7 @@ def create_app(
                 rpc_req.method, rpc_req.params, latest_block=latest_block
             )
             if cached_result is not None:
-                REQUESTS_TOTAL.labels(
+                RPC_REQUESTS_TOTAL.labels(
                     method=rpc_req.method, status="cache_hit", chain_id=str(cfg.chain.id)
                 ).inc()
                 return (
@@ -295,19 +300,30 @@ def create_app(
                     upstream_resp,
                     latest_block=latest_block,
                 )
+            else:
+                RPC_ERRORS_TOTAL.labels(
+                    method=rpc_req.method,
+                    error_type="upstream_rpc_error",
+                    chain_id=str(cfg.chain.id),
+                ).inc()
 
             status_label = "upstream_error" if "error" in upstream_resp else "success"
-            REQUESTS_TOTAL.labels(
+            RPC_REQUESTS_TOTAL.labels(
                 method=rpc_req.method, status=status_label, chain_id=str(cfg.chain.id)
             ).inc()
             return 200, upstream_resp, "MISS"
         except GatewayError as exc:
-            REQUESTS_TOTAL.labels(
+            RPC_REQUESTS_TOTAL.labels(
                 method=rpc_req.method, status="gateway_error", chain_id=str(cfg.chain.id)
+            ).inc()
+            RPC_ERRORS_TOTAL.labels(
+                method=rpc_req.method,
+                error_type=type(exc).__name__,
+                chain_id=str(cfg.chain.id),
             ).inc()
             return exc.http_status, exc.to_jsonrpc_error(rpc_id=rpc_req.id), "BYPASS"
         finally:
-            REQUEST_DURATION_SECONDS.labels(
+            RPC_REQUEST_DURATION_SECONDS.labels(
                 method=rpc_req.method, chain_id=str(cfg.chain.id)
             ).observe(time.monotonic() - start)
 
@@ -315,21 +331,34 @@ def create_app(
     @fastapi_app.post("/v1/rpc")
     async def handle_rpc(request: Request) -> JSONResponse:
         """Handle authenticated single or batch JSON-RPC 2.0 HTTP POST requests."""
-        try:
-            key_record = gw_state.authenticator.verify_headers(request.headers)
-        except AuthenticationError as exc:
-            return JSONResponse(
-                status_code=exc.http_status,
-                content=exc.to_jsonrpc_error(rpc_id=None),
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+        tracer = get_tracer("kubechain.gateway.app")
+        with tracer.start_as_current_span("gateway.auth") as auth_span:
+            try:
+                key_record = gw_state.authenticator.verify_headers(request.headers)
+                auth_span.set_attribute("auth.key_id", key_record.key_id)
+                auth_span.set_attribute("auth.result", "success")
+            except AuthenticationError as exc:
+                auth_span.set_attribute("auth.result", "failed")
+                RPC_ERRORS_TOTAL.labels(
+                    method="unknown",
+                    error_type="AuthenticationError",
+                    chain_id=str(cfg.chain.id),
+                ).inc()
+                return JSONResponse(
+                    status_code=exc.http_status,
+                    content=exc.to_jsonrpc_error(rpc_id=None),
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
 
         try:
             body_bytes = await request.body()
             payload = json.loads(body_bytes)
         except (ValueError, json.JSONDecodeError):
-            REQUESTS_TOTAL.labels(
+            RPC_REQUESTS_TOTAL.labels(
                 method="invalid", status="parse_error", chain_id=str(cfg.chain.id)
+            ).inc()
+            RPC_ERRORS_TOTAL.labels(
+                method="invalid", error_type="parse_error", chain_id=str(cfg.chain.id)
             ).inc()
             return JSONResponse(
                 status_code=400,
