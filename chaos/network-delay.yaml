@@ -1,0 +1,19 @@
+# Chaos Mesh NetworkChaos experiment: Inject 2000ms latency to trigger DEGRADED classification
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: kubechain-anvil-network-delay
+  namespace: kubechain-nodes
+spec:
+  action: delay
+  mode: one
+  selector:
+    namespaces:
+      - kubechain-nodes
+    labelSelectors:
+      app.kubernetes.io/name: kubechain-node
+  delay:
+    latency: "2000ms"
+    jitter: "200ms"
+    correlation: "25"
+  duration: "60s"

@@ -1,0 +1,16 @@
+# Chaos Mesh NetworkChaos experiment: Partition Redis to verify Gateway fail-open behavior
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: kubechain-redis-partition
+  namespace: kubechain-system
+spec:
+  action: partition
+  mode: all
+  selector:
+    namespaces:
+      - kubechain-system
+    labelSelectors:
+      app.kubernetes.io/name: redis
+  direction: both
+  duration: "60s"

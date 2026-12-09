@@ -1,0 +1,15 @@
+# Chaos Mesh PodChaos experiment: Terminate an Anvil node pod to verify StatefulSet recovery
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: kubechain-anvil-pod-kill
+  namespace: kubechain-nodes
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces:
+      - kubechain-nodes
+    labelSelectors:
+      app.kubernetes.io/name: kubechain-node
+  gracePeriod: 0

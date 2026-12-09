@@ -1,0 +1,18 @@
+# Chaos Mesh NetworkChaos experiment: Inject 50% packet loss on blockchain node pods
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: kubechain-anvil-network-loss
+  namespace: kubechain-nodes
+spec:
+  action: loss
+  mode: one
+  selector:
+    namespaces:
+      - kubechain-nodes
+    labelSelectors:
+      app.kubernetes.io/name: kubechain-node
+  loss:
+    loss: "50"
+    correlation: "25"
+  duration: "60s"
