@@ -200,3 +200,17 @@ def test_resource_deletion_handler() -> None:
     api = FakeK8sAPI()
     reconciler = BlockchainNodeReconciler(api)
     reconciler.handle_delete("anvil-dev", "kubechain-nodes")
+
+
+async def test_no_false_drift_on_server_injected_none_resource_fields() -> None:
+    """Verify server-injected None fields (e.g. claims: None) do not trigger false drift patches."""
+    api = FakeK8sAPI()
+    reconciler = BlockchainNodeReconciler(api)
+
+    await reconciler.reconcile("anvil-dev", "kubechain-nodes", "cr-uid-1", 1, _sample_spec(1))
+    sts = api.store[("StatefulSet", "kubechain-nodes", "anvil-dev-sts")]
+    sts["spec"]["template"]["spec"]["containers"][0]["resources"]["claims"] = None
+    api.patched_calls.clear()
+
+    await reconciler.reconcile("anvil-dev", "kubechain-nodes", "cr-uid-1", 1, _sample_spec(1))
+    assert ("StatefulSet", "anvil-dev-sts") not in api.patched_calls

@@ -44,6 +44,8 @@ from gateway.router import (
 )
 from gateway.schemas import JSONRPCRequest
 from gateway.telemetry import get_tracer, instrument_fastapi_app, setup_tracing
+from node_manager.discovery import EndpointSliceDiscovery, K8sEndpointSliceAPIAdapter
+from node_manager.models import HealthStatus
 
 logger = get_logger("kubechain.gateway.app")
 
@@ -69,9 +71,34 @@ class GatewayState:
         self.rate_limiter = rate_limiter
         self.cache = cache
         self._bg_task: asyncio.Task[None] | None = None
+        self._k8s_discovery: EndpointSliceDiscovery | None = None
+        self._k8s_api_client: Any | None = None
 
     async def start_background_tasks(self) -> None:
-        await self.router.refresh_backends()
+        if self.config.runtime.discovery_mode == DiscoveryMode.KUBERNETES:
+            from kubernetes_asyncio import client as k8s_client
+            from kubernetes_asyncio import config as k8s_config
+
+            try:
+                k8s_config.load_incluster_config()
+            except k8s_config.ConfigException:
+                await k8s_config.load_kube_config()
+
+            self._k8s_api_client = k8s_client.ApiClient()
+            self._k8s_discovery = EndpointSliceDiscovery(
+                api=K8sEndpointSliceAPIAdapter(self._k8s_api_client),
+                registry=self.health_monitor.registry,
+                namespace=self.config.node_manager.k8s_namespace,
+                label_selector=self.config.node_manager.k8s_label_selector,
+                rpc_port=self.config.node_manager.k8s_rpc_port,
+                default_client_type=self.config.node_manager.default_client_type,
+                reconnect_delay_seconds=self.config.node_manager.k8s_watch_reconnect_seconds,
+            )
+            await self._k8s_discovery.sync_once()
+            self._k8s_discovery.start()
+        else:
+            await self.router.refresh_backends()
+
         await self.health_monitor.probe_all()
         self._bg_task = asyncio.create_task(self._probe_loop())
 
@@ -81,13 +108,20 @@ class GatewayState:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._bg_task
             self._bg_task = None
+        if self._k8s_discovery is not None:
+            await self._k8s_discovery.stop()
+            self._k8s_discovery = None
+        if self._k8s_api_client is not None:
+            await self._k8s_api_client.close()
+            self._k8s_api_client = None
 
     async def _probe_loop(self) -> None:
         interval = self.config.health.probe_interval_seconds
         while True:
             await asyncio.sleep(interval)
             try:
-                await self.router.refresh_backends()
+                if self.config.runtime.discovery_mode != DiscoveryMode.KUBERNETES:
+                    await self.router.refresh_backends()
                 await self.health_monitor.probe_all()
             except Exception as exc:
                 logger.error("Background health probe iteration failed", extra={"error": str(exc)})
@@ -104,7 +138,9 @@ def _build_discovery(config: GatewayConfig) -> BackendDiscovery:
 
 def _latest_known_block(health_monitor: HealthMonitor) -> int | None:
     heights = [
-        rec.block_height for rec in health_monitor.get_all_states() if rec.block_height is not None
+        rec.block_height
+        for rec in health_monitor.get_all_states()
+        if rec.block_height is not None and rec.status == HealthStatus.HEALTHY
     ]
     return max(heights) if heights else None
 

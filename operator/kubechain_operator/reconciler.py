@@ -42,6 +42,17 @@ def _extract_k8s_field(obj: dict[str, Any], snake: str, camel: str) -> Any:
     return obj.get(snake)
 
 
+def _normalize_resources(res: dict[str, Any] | None) -> dict[str, Any]:
+    """Normalize Kubernetes ResourceRequirements dicts by stripping server-injected None/empty keys."""
+    if not res:
+        return {}
+    normalized: dict[str, Any] = {}
+    for key in ("requests", "limits"):
+        if res.get(key):
+            normalized[key] = dict(res[key])
+    return normalized
+
+
 def _has_drift(kind: str, existing: dict[str, Any], desired: dict[str, Any]) -> bool:
     """Detect meaningful configuration drift while ignoring K8s server-assigned defaults."""
     if kind == "ConfigMap":
@@ -82,7 +93,9 @@ def _has_drift(kind: str, existing: dict[str, Any], desired: dict[str, Any]) -> 
                 return True
             if ec.get("args") != dc.get("args"):
                 return True
-            if ec.get("resources") != dc.get("resources"):
+            if _normalize_resources(ec.get("resources")) != _normalize_resources(
+                dc.get("resources")
+            ):
                 return True
             ec_ports = [
                 p.get("containerPort") or p.get("container_port") for p in ec.get("ports", [])

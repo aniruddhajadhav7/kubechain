@@ -17,7 +17,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml README.md ./
 COPY core/ ./core/
 COPY api/ ./api/
+COPY operator/ ./operator/
 COPY gateway/ ./gateway/
+COPY node_manager/ ./node_manager/
 
 # Install application and production dependencies into virtual environment
 RUN python -m venv /opt/venv && \
@@ -43,6 +45,7 @@ COPY --from=builder /opt/venv /opt/venv
 COPY core/ /app/core/
 COPY api/ /app/api/
 COPY gateway/ /app/gateway/
+COPY node_manager/ /app/node_manager/
 
 # Expose HTTP RPC Gateway port (8000) and Prometheus metrics port (9090)
 EXPOSE 8000

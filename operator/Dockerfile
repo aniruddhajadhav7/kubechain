@@ -18,6 +18,8 @@ COPY pyproject.toml README.md ./
 COPY core/ ./core/
 COPY api/ ./api/
 COPY operator/ ./operator/
+COPY gateway/ ./gateway/
+COPY node_manager/ ./node_manager/
 
 # Install application and production dependencies into virtual environment
 RUN python -m venv /opt/venv && \

@@ -58,3 +58,14 @@ def test_phase8_docs_and_install_script_exist() -> None:
     assert (REPO_ROOT / "scripts" / "install-local.sh").is_file()
     assert (REPO_ROOT / "docs" / "installation.md").is_file()
     assert (REPO_ROOT / "docs" / "troubleshooting.md").is_file()
+
+
+def test_dockerfiles_include_required_runtime_packages() -> None:
+    """Verify Dockerfiles copy all required internal packages for non-root runtime."""
+    gw_df = (REPO_ROOT / "gateway" / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY node_manager/" in gw_df
+    assert "USER 10001" in gw_df
+
+    op_df = (REPO_ROOT / "operator" / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY operator/" in op_df
+    assert "USER 10001" in op_df
