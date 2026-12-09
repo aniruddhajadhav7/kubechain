@@ -1,0 +1,10 @@
+KubeChain has been installed in namespace {{ .Release.Namespace }}.
+
+1. Verify pods:
+   kubectl get pods -n {{ .Release.Namespace }}
+
+2. Deploy a BlockchainNode (after installing deploy/crds/blockchainnode-crd.yaml):
+   kubectl apply -f deploy/crds/samples/anvil-dev.yaml
+
+3. Check Gateway readiness:
+   curl -i http://localhost:8000/readyz

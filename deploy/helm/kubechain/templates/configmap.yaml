@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kubechain.fullname" . }}-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubechain.labels" . | nindent 4 }}
+data:
+  GATEWAY_LOG_LEVEL: {{ .Values.gateway.logLevel | quote }}
+  CHAIN_ID: {{ .Values.gateway.chainId | quote }}
+  CHAIN_NAME: {{ .Values.gateway.chainName | quote }}
+  CHAIN_NETWORK: {{ .Values.gateway.chainNetwork | quote }}
+  GATEWAY_DISCOVERY_MODE: {{ .Values.gateway.discoveryMode | quote }}
+  UPSTREAM_BACKEND_URLS: {{ .Values.gateway.upstreamBackendUrls | quote }}
+  UPSTREAM_TIMEOUT_SECONDS: {{ .Values.gateway.upstreamTimeoutSeconds | quote }}
+  UPSTREAM_MAX_RETRIES: {{ .Values.gateway.upstreamMaxRetries | quote }}
+  HEALTH_PROBE_INTERVAL_SECONDS: {{ .Values.gateway.healthProbeIntervalSeconds | quote }}
+  HEALTH_PROBE_TIMEOUT_SECONDS: {{ .Values.gateway.healthProbeTimeoutSeconds | quote }}
+  HEALTH_MAX_BLOCK_LAG: {{ .Values.gateway.healthMaxBlockLag | quote }}
+  AUTH_ENABLED: {{ .Values.gateway.auth.enabled | quote }}
+  RATE_LIMIT_ENABLED: {{ .Values.gateway.rateLimit.enabled | quote }}
+  RATE_LIMIT_COMPUTE_UNITS_PER_SECOND: {{ .Values.gateway.rateLimit.computeUnitsPerSecond | quote }}
+  RATE_LIMIT_BURST_CAPACITY: {{ .Values.gateway.rateLimit.burstCapacity | quote }}
+  RATE_LIMIT_FAIL_OPEN: {{ .Values.gateway.rateLimit.failOpen | quote }}
+  CACHE_ENABLED: {{ .Values.gateway.cache.enabled | quote }}
+  CACHE_DEFAULT_TTL_SECONDS: {{ .Values.gateway.cache.defaultTtlSeconds | quote }}
+  CACHE_FINALIZED_TTL_SECONDS: {{ .Values.gateway.cache.finalizedTtlSeconds | quote }}
+  CACHE_FINALITY_DEPTH: {{ .Values.gateway.cache.finalityDepth | quote }}
+  REDIS_HOST: {{ include "kubechain.redisHost" . | quote }}
+  REDIS_PORT: {{ .Values.redis.port | quote }}
+  OPERATOR_LOG_LEVEL: {{ .Values.operator.logLevel | quote }}
+  METRICS_PORT: {{ .Values.operator.metricsPort | quote }}
+  OTEL_TRACES_ENABLED: {{ .Values.observability.otel.enabled | quote }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.observability.otel.endpoint | quote }}
+  OTEL_SERVICE_NAME: {{ .Values.observability.otel.serviceName | quote }}

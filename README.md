@@ -14,7 +14,7 @@
 
 KubeChain is an engineering platform designed to declaratively provision, manage, monitor, and expose EVM-compatible blockchain RPC infrastructure on Kubernetes. By bridging cloud-native operational paradigms with the specific demands of stateful, append-only blockchain nodes, KubeChain automates the reconciliation of node workloads, dynamically classifies synchronization and head lag, routes JSON-RPC traffic with reorg-aware caching, and enforces compute-unit rate limits while isolating public proxy traffic from Kubernetes control plane operations.
 
-> **Project Status**: **Active Development / Pre-Alpha**. The technical architecture, component designs, CRD schemas, ADRs, and verification harness are fully specified. Application workloads and reconcilers are being implemented incrementally according to the [Engineering Roadmap](docs/ROADMAP.md).
+> **Project Status**: **V1 Feature-Complete (Pending Live Cluster Validation)**. All core subsystems (CRD & Operator, Async JSON-RPC Gateway, EndpointSlice Discovery & Health Engine, Hashed API-Key Auth, Token-Bucket Rate Limiting, Finality-Gated Redis Cache, Prometheus/Grafana/OTel Observability, Helm Chart, and CI/CD) are implemented and verified with automated unit, integration, and E2E tests. Live `kind` cluster, `k6`, and Chaos Mesh validation runs are pending host Docker/`kind`/`helm` setup. See the [Installation Guide](docs/installation.md) and [Engineering Roadmap](docs/ROADMAP.md).
 
 ---
 
@@ -63,18 +63,18 @@ KubeChain addresses these operational problems through declarative Kubernetes Cu
 
 | Capability | Description | Status |
 | :--- | :--- | :--- |
-| **Declarative Node Orchestration** | Manage blockchain nodes via the `BlockchainNode` Custom Resource (`infra.kubechain.io/v1alpha1`). | Specified / Planned |
-| **Automated Workload Reconciliation** | Kopf-based operator continuously reconciles StatefulSets, Headless Services, ClusterIP Services, PVCs, and PDBs. | Specified / Planned |
-| **Drift Correction & Recovery** | Detects manual changes to managed Kubernetes child resources and autonomously restores desired state. | Specified / Planned |
-| **Active Health & Lag Classification** | Probes nodes for `eth_chainId`, `eth_blockNumber`, `eth_syncing`, and latency; classifies states as `HEALTHY`, `SYNCING`, `LAGGING`, `DEGRADED`, or `UNREACHABLE`. | Specified / Planned |
-| **JSON-RPC 2.0 Compliance** | Validates single and batch JSON-RPC 2.0 payloads, preserves request IDs, and frames standard error responses. | Specified / Planned |
-| **Method-Aware Safe Retries** | Retries idempotent read queries on transient upstream 5xx/timeouts; enforces strictly **zero retries** for `eth_sendRawTransaction`. | Specified / Planned |
-| **Compute Unit (CU) Rate Limiting** | Redis-backed sliding-window rate limiting weighting requests by computational cost (e.g., `eth_blockNumber`=10 CU, `eth_sendRawTransaction`=100 CU). | Specified / Planned |
-| **Reorg-Safe Deterministic Caching** | Normalizes parameters and generates SHA-256 cache keys; enforces long TTLs for finalized blocks and bypasses unfinalized/pending state. | Specified / Planned |
-| **Fail-Open Resilience** | Gracefully catches Redis partition or connection failures, falling back to upstream execution without dropping user traffic. | Specified / Planned |
-| **Bounded-Cardinality Observability** | Prometheus metrics avoiding high-cardinality labels, paired with OpenTelemetry distributed trace context propagation. | Specified / Planned |
-| **Automated Testing Harness** | Base testing harness asserting Python runtime requirements, structural directory layout, and architectural documentation. | **Implemented** |
-| **Architecture Decision Records** | Documented technical trade-offs regarding operator framework, boundary isolation, and caching/retry semantics. | **Implemented** |
+| **Declarative Node Orchestration** | Manage blockchain nodes via the `BlockchainNode` Custom Resource (`infra.kubechain.io/v1alpha1`). | **Implemented** |
+| **Automated Workload Reconciliation** | Kopf-based operator continuously reconciles StatefulSets, Headless Services, ClusterIP Services, ConfigMaps, PVCs, NetworkPolicies, and PDBs. | **Implemented** |
+| **Drift Correction & Recovery** | Detects manual changes to managed Kubernetes child resources and restores desired state without overwriting unowned resources. | **Implemented** |
+| **EndpointSlice Discovery & Health** | Watches Kubernetes `EndpointSlice` resources and probes `eth_chainId`, `eth_blockNumber`, `eth_syncing`, and latency (`HEALTHY`, `SYNCING`, `LAGGING`, `DEGRADED`, `UNREACHABLE`). | **Implemented** |
+| **JSON-RPC 2.0 Compliance** | Validates single and batch JSON-RPC 2.0 payloads, preserves request IDs, and frames standard error responses. | **Implemented** |
+| **Method-Aware Safe Retries** | Retries idempotent read queries on transient upstream 5xx/timeouts; enforces strictly **zero retries** for `eth_sendRawTransaction`. | **Implemented** |
+| **Compute Unit (CU) Rate Limiting** | Redis-backed atomic Lua Token Bucket rate limiting weighting requests by computational cost (e.g., `eth_blockNumber`=10 CU, `eth_sendRawTransaction`=100 CU). | **Implemented** |
+| **Reorg-Safe Deterministic Caching** | Canonicalizes parameters into SHA-256 cache keys; enforces finality-depth gating (`CACHE_FINALITY_DEPTH`) for blocks/receipts and bypasses mutable/pending state. | **Implemented** |
+| **Fail-Open Resilience** | Gracefully catches Redis partition or connection failures, falling back to upstream execution without dropping user traffic. | **Implemented** |
+| **Bounded-Cardinality Observability** | Prometheus metrics (`gateway/metrics.py`, `operator/kubechain_operator/metrics.py`), 5 Grafana dashboards, 7 alert rules, and OpenTelemetry W3C tracing. | **Implemented** |
+| **Helm Packaging & CI/CD** | Configurable Helm chart (`deploy/helm/kubechain/`) and GitHub Actions workflows for lint, typecheck, tests, Helm lint, and Trivy scanning. | **Implemented** |
+| **Live Cluster & Chaos Validation** | End-to-end execution on a live `kind` cluster with `k6` and Chaos Mesh. | **Pending Host Runtime** |
 
 ---
 
@@ -340,7 +340,7 @@ mypy tests/unit/test_foundation.py api operator gateway node_manager
 pytest
 ```
 
-> **Note on Kubernetes Deployment**: Full end-to-end Kubernetes cluster deployment is currently in active development. Local `kind` cluster provisioning and deterministic Anvil backend integration will be introduced in [Phase 1](docs/ROADMAP.md).
+> **Local Cluster Installation**: Follow [docs/installation.md](docs/installation.md) or run `./scripts/install-local.sh` to provision `kind`, install the `BlockchainNode` CRD, deploy KubeChain via Helm, and verify JSON-RPC traffic. See [docs/troubleshooting.md](docs/troubleshooting.md) for common diagnostics.
 
 ---
 
@@ -462,6 +462,20 @@ KubeChain uses Architecture Decision Records (ADRs) to document significant desi
 ## Roadmap
 
 The complete phased implementation plan, tracking progress from Phase 0 to Phase 9, is maintained in [docs/ROADMAP.md](docs/ROADMAP.md).
+
+### Known Limitations (V1)
+- **Anvil Development Backend**: Anvil is a single-node local EVM development tool, not a production execution/consensus client pair (Geth + Lighthouse). Independent Anvil instances do not peer or share chain state.
+- **Pending Live Cluster Measurements**: In-process unit, integrated, and E2E tests pass; live `kind`, `helm`, `k6`, and Chaos Mesh executions require Docker Desktop, `kind`, `helm`, and `k6` running on the host.
+- **Zero Retries on `eth_sendRawTransaction`**: By design ([ADR-003](docs/decisions/ADR-003-rpc-caching-retry-semantics.md)), state-mutating transaction submissions are never retried automatically.
+
+### Documentation Index
+- [Installation Guide](docs/installation.md)
+- [Troubleshooting Guide](docs/troubleshooting.md)
+- [Operator & CRD Guide](docs/operator.md)
+- [Gateway & RPC Methods Guide](docs/gateway.md)
+- [Node Manager & Health Guide](docs/node-manager.md)
+- [Observability & Grafana Guide](docs/observability.md)
+- [Load, Chaos & Recovery Reports](docs/experiments/recovery-analysis.md)
 
 ---
 

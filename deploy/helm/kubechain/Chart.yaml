@@ -1,0 +1,17 @@
+apiVersion: v2
+name: kubechain
+description: Kubernetes-Native Blockchain Infrastructure Orchestration Platform
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - kubernetes
+  - blockchain
+  - ethereum
+  - json-rpc
+  - operator
+home: https://github.com/aniruddhajadhav7/kubechain
+sources:
+  - https://github.com/aniruddhajadhav7/kubechain
+maintainers:
+  - name: KubeChain Platform Team

@@ -1,0 +1,96 @@
+{{- if .Values.operator.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "kubechain.fullname" . }}-operator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubechain.labels" . | nindent 4 }}
+    app.kubernetes.io/name: kubechain-operator
+    app.kubernetes.io/component: control-plane
+spec:
+  replicas: {{ .Values.operator.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kubechain-operator
+  template:
+    metadata:
+      labels:
+        {{- include "kubechain.labels" . | nindent 8 }}
+        app.kubernetes.io/name: kubechain-operator
+        app.kubernetes.io/component: control-plane
+      {{- if .Values.observability.prometheusScrapeAnnotations }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.operator.metricsPort | quote }}
+        prometheus.io/path: "/metrics"
+      {{- end }}
+    spec:
+      serviceAccountName: kubechain-operator
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: "{{ .Values.operator.image.repository }}:{{ .Values.operator.image.tag }}"
+          imagePullPolicy: {{ .Values.operator.image.pullPolicy }}
+          args:
+            - "--liveness=http://0.0.0.0:{{ .Values.operator.healthPort }}/healthz"
+          envFrom:
+            - configMapRef:
+                name: {{ include "kubechain.fullname" . }}-config
+          ports:
+            - name: health
+              containerPort: {{ .Values.operator.healthPort }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.operator.metricsPort }}
+              protocol: TCP
+          resources:
+            {{- toYaml .Values.operator.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: tmp-dir
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kubechain.fullname" . }}-operator-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubechain.labels" . | nindent 4 }}
+    app.kubernetes.io/name: kubechain-operator
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: kubechain-operator
+  ports:
+    - name: metrics
+      port: {{ .Values.operator.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

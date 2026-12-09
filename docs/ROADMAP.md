@@ -135,11 +135,13 @@ flowchart TD
 ---
 
 ### Phase 8: Helm Packaging & CI/CD
-*Status: Planned*
+*Status: Complete (Helm Chart & CI Workflows Implemented; Live `kind` Install Pending Host `kind`/`helm`)*
 
-- [ ] Author unified Helm chart for Operator, Gateway, Redis, and CRDs (`deploy/helm/kubechain/`).
-- [ ] Implement Helm values schemas with configurable resource limits and security contexts.
-- [ ] Implement multi-stage GitHub Actions CI/CD workflows for linting, testing, container builds, and Helm linting.
+- [x] Author unified Helm chart for Operator, Gateway, Redis, and RBAC (`deploy/helm/kubechain/`).
+- [x] Implement Helm values schema with configurable resource limits, security contexts, external Redis option, and Secret-backed API keys.
+- [x] Implement multi-stage GitHub Actions CI/CD workflows for linting, type checking, testing, container builds, Trivy security scanning, Helm linting, and CRD validation.
+- [x] Author clean local installation script (`scripts/install-local.sh`), `docs/installation.md`, and `docs/troubleshooting.md`.
+- [ ] Execute live `scripts/install-local.sh` validation on a macOS host with Docker Desktop, `kind`, and `helm` installed.
 
 ---
 

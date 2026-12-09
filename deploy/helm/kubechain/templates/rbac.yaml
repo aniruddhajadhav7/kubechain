@@ -1,0 +1,73 @@
+{{- if .Values.rbac.create }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubechain-operator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubechain.labels" . | nindent 4 }}
+    app.kubernetes.io/name: kubechain-operator
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubechain-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kubechain.labels" . | nindent 4 }}
+    app.kubernetes.io/name: kubechain-gateway
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubechain.fullname" . }}-operator-role
+  labels:
+    {{- include "kubechain.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["infra.kubechain.io"]
+    resources: ["blockchainnodes"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+  - apiGroups: ["infra.kubechain.io"]
+    resources: ["blockchainnodes/status"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "persistentvolumeclaims", "namespaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kubechain.fullname" . }}-operator-binding
+  labels:
+    {{- include "kubechain.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kubechain.fullname" . }}-operator-role
+subjects:
+  - kind: ServiceAccount
+    name: kubechain-operator
+    namespace: {{ .Release.Namespace }}
+{{- end }}
